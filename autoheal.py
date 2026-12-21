@@ -29,7 +29,10 @@ GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
 ANTHROPIC_KEY  = os.environ.get("ANTHROPIC_API_KEY", "")
 CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "300"))
 GITHUB_USER    = os.environ.get("GITHUB_USER", "szachmacik")
-DRY_RUN        = os.environ.get("DRY_RUN", "false").lower() == "true"
+DRY_RUN        = os.environ.get("DRY_RUN", "true").lower() == "true"
+ALLOW_LIVE_ACTIONS = os.environ.get("AUTOHEAL_ALLOW_LIVE_ACTIONS", "false").lower() == "true"
+ALLOW_GITHUB_WRITES = os.environ.get("AUTOHEAL_ALLOW_GITHUB_WRITES", "false").lower() == "true"
+GITHUB_BRANCH = os.environ.get("AUTOHEAL_GITHUB_BRANCH", "").strip()
 
 logging.basicConfig(
     level=logging.INFO,
@@ -181,11 +184,16 @@ async def gh_get_file(repo: str, path: str) -> tuple[str, str]:
         return base64.b64decode(d["content"]).decode(), d["sha"]
 
 async def gh_update_file(repo: str, path: str, content: str, sha: str, msg: str) -> bool:
+    # Never write to the default branch from an autonomous repair loop.
+    if not ALLOW_GITHUB_WRITES or not GITHUB_BRANCH or GITHUB_BRANCH.lower() in {"main", "master"}:
+        log.warning("AutoHeal GitHub writes disabled or target branch is unsafe")
+        return False
     async with httpx.AsyncClient(timeout=30) as c:
         r = await c.put(
             f"https://api.github.com/repos/{GITHUB_USER}/{repo}/contents/{path}",
             headers=gh(),
-            json={"message": msg, "content": base64.b64encode(content.encode()).decode(), "sha": sha}
+            json={"message": msg, "content": base64.b64encode(content.encode()).decode(),
+                  "sha": sha, "branch": GITHUB_BRANCH}
         )
         return r.status_code in (200, 201)
 
@@ -257,7 +265,7 @@ def validate_env_vars(env_vars: dict) -> tuple[bool, str]:
             return False, f"Invalid key: {k}"
         for pattern in placeholder_patterns:
             if pattern in str(v):
-                return False, f"Placeholder detected in {k}: {v[:30]}"
+                return False, f"Placeholder detected in {k}"
         # Key should be uppercase with underscores
         if not re.match(r'^[A-Z][A-Z0-9_]*$', k):
             return False, f"Key {k} should be uppercase with underscores"
@@ -358,8 +366,10 @@ async def heal_app(app: dict):
         dockerfile, df_sha = await gh_get_file(repo, "Dockerfile")
     except Exception as ex:
         log.error(f"[{name}] Cannot fetch Dockerfile ({ex}), blind restart")
-        if not DRY_RUN:
+        if not DRY_RUN and ALLOW_LIVE_ACTIONS:
             await deploy_app(uuid, force=True)
+        else:
+            log.warning(f"[{name}] Live restart blocked; enable AUTOHEAL_ALLOW_LIVE_ACTIONS explicitly")
         return
 
     # 3. Get env hint
@@ -394,16 +404,19 @@ async def heal_app(app: dict):
             return
         log.info(f"[{name}] ✅ Dockerfile validation passed")
 
-        if DRY_RUN:
-            log.info(f"[{name}] DRY_RUN – would patch Dockerfile and deploy")
+        if DRY_RUN or not ALLOW_GITHUB_WRITES:
+            log.info(f"[{name}] Preview only – GitHub writes disabled (set DRY_RUN=false and AUTOHEAL_ALLOW_GITHUB_WRITES=true with a non-default AUTOHEAL_GITHUB_BRANCH)")
             return
 
         ok = await gh_update_file(repo, "Dockerfile", patch, df_sha,
                                   f"fix(autoheal): {fix.get('diagnosis','')[:60]}")
         if ok:
-            log.info(f"[{name}] Dockerfile patched, deploying...")
-            await asyncio.sleep(3)
-            await deploy_app(uuid, force=True)
+            log.info(f"[{name}] Dockerfile patched on branch {GITHUB_BRANCH}")
+            if ALLOW_LIVE_ACTIONS and not DRY_RUN:
+                await asyncio.sleep(3)
+                await deploy_app(uuid, force=True)
+            else:
+                log.warning(f"[{name}] Deployment blocked; AUTOHEAL_ALLOW_LIVE_ACTIONS is not enabled")
         else:
             log.error(f"[{name}] GitHub update failed")
 
@@ -415,8 +428,8 @@ async def heal_app(app: dict):
             return
         log.info(f"[{name}] ✅ Env var validation passed: {list(env_vars.keys())}")
 
-        if DRY_RUN:
-            log.info(f"[{name}] DRY_RUN – would set {list(env_vars.keys())} and deploy")
+        if DRY_RUN or not ALLOW_LIVE_ACTIONS:
+            log.info(f"[{name}] Preview only – env changes/deployments require AUTOHEAL_ALLOW_LIVE_ACTIONS=true")
             return
 
         for k, v in env_vars.items():
@@ -429,8 +442,10 @@ async def heal_app(app: dict):
 
     elif fix_type == "restart":
         log.info(f"[{name}] Restarting (no code change needed)")
-        if not DRY_RUN:
+        if not DRY_RUN and ALLOW_LIVE_ACTIONS:
             await deploy_app(uuid, force=False)
+        else:
+            log.info(f"[{name}] Restart skipped; live actions are disabled")
 
     else:
         log.info(f"[{name}] Skip: {fix.get('reason','no actionable fix')}")
