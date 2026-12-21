@@ -129,7 +129,7 @@ async def get_deployment_logs(app_uuid: str) -> str:
     try:
         deploys = await coolify_get(f"/deployments?applicationId={app_uuid}")
         if deploys:
-            first = list(deploys.values())[0]
+            first = deploys[0] if isinstance(deploys, list) else list(deploys.values())[0]
             deploy_uuid = first.get("deployment_uuid")
             if deploy_uuid:
                 detail = await coolify_get(f"/deployments/{deploy_uuid}")
@@ -335,6 +335,7 @@ async def heal_app(app: dict):
     uuid  = app["uuid"]
     repo_full = app["repo"]
     repo  = repo_full.split("/")[-1] if "/" in repo_full else repo_full
+    repo  = repo[:-4] if repo.endswith(".git") else repo
 
     if not repo:
         log.warning(f"[{name}] No repo URL, skipping")
@@ -456,36 +457,43 @@ async def check_cycle():
         if pending:
             log.info(f"📬 {len(pending)} alerts from Watchdog/Manus")
         for alert in pending[:2]:
-            app_uuid = alert["app_uuid"]
-            app_name = alert["app_name"]
-            source   = alert.get("source", "watchdog")
-            severity = alert.get("severity", "warning")
-            log.info(f"[{app_name}] Alert from {source} ({severity}): {alert.get('message','')[:80]}")
-
-            # Find app in current state
-            app = next((a for a in apps if a["uuid"] == app_uuid), None)
-            if not app:
-                await mark_alert_handled(alert["id"], "app_not_found")
-                continue
-            if "running" in app["status"]:
-                log.info(f"[{app_name}] Already healthy, marking handled")
-                await mark_alert_handled(alert["id"], "already_healthy")
-                continue
-
-            # Add logs from alert if available
-            if alert.get("logs"):
-                app["_alert_logs"] = alert["logs"]
-
             try:
-                await heal_app(app)
-                await mark_alert_handled(alert["id"], "heal_attempted")
+                app_uuid = alert["app_uuid"]
+                app_name = alert["app_name"]
+                source   = alert.get("source", "watchdog")
+                severity = alert.get("severity", "warning")
+                log.info(f"[{app_name}] Alert from {source} ({severity}): {alert.get('message','')[:80]}")
+
+                # Find app in current state
+                app = next((a for a in apps if a["uuid"] == app_uuid), None)
+                if not app:
+                    await mark_alert_handled(alert["id"], "app_not_found")
+                    continue
+                if "running" in app["status"]:
+                    log.info(f"[{app_name}] Already healthy, marking handled")
+                    await mark_alert_handled(alert["id"], "already_healthy")
+                    continue
+
+                # Add logs from alert if available
+                if alert.get("logs"):
+                    app["_alert_logs"] = alert["logs"]
+
+                try:
+                    await heal_app(app)
+                    await mark_alert_handled(alert["id"], "heal_attempted")
+                except Exception as ex:
+                    log.error(f"[{app_name}] Heal error: {ex}")
+                    await mark_alert_handled(alert["id"], f"error: {ex}")
+                await asyncio.sleep(5)
             except Exception as ex:
-                log.error(f"[{app_name}] Heal error: {ex}")
-                await mark_alert_handled(alert["id"], f"error: {ex}")
-            await asyncio.sleep(5)
+                log.error(f"Malformed alert skipped: {ex}")
+                try:
+                    await mark_alert_handled(alert.get("id"), f"bad_alert: {str(ex)[:80]}")
+                except Exception:
+                    pass
 
         # === SECONDARY: Direct scan of broken apps not in alerts ===
-        alerted_uuids = {a["app_uuid"] for a in pending}
+        alerted_uuids = {a.get("app_uuid") for a in pending}
         unalerted_broken = [a for a in broken if a["uuid"] not in alerted_uuids]
         for app in unalerted_broken[:1]:  # max 1 extra per cycle
             try:

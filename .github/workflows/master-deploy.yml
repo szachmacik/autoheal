@@ -15,6 +15,10 @@ on:
         description: 'Together.ai API Key (FLUX images)'
         required: false
         type: string
+      tavily_key:
+        description: 'Tavily API Key (search)'
+        required: false
+        type: string
 
 jobs:
   deploy:
@@ -74,7 +78,7 @@ jobs:
               "environment_variables": [
                 {"key": "ANTHROPIC_API_KEY", "value": "${{ github.event.inputs.anthropic_key }}"},
                 {"key": "TOGETHER_API_KEY", "value": "${{ github.event.inputs.together_key }}"},
-                {"key": "TAVILY_API_KEY", "value": "tvly-placeholder"},
+                {"key": "TAVILY_API_KEY", "value": "${{ github.event.inputs.tavily_key }}"},
                 {"key": "BROWSERLESS_URL", "value": "http://178.62.246.169:3000"}
               ]
             }' | head -c 200
