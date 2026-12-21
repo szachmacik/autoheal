@@ -378,8 +378,10 @@ async def heal_app(app: dict):
     # 4. If no Claude key → blind restart only
     if not ANTHROPIC_KEY:
         log.info(f"[{name}] No ANTHROPIC_API_KEY → blind restart")
-        if not DRY_RUN:
+        if not DRY_RUN and ALLOW_LIVE_ACTIONS:
             await deploy_app(uuid, force=True)
+        else:
+            log.warning(f"[{name}] Blind restart blocked; live actions are disabled")
         return
 
     # 5. Ask Claude for diagnosis
