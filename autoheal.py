@@ -160,6 +160,8 @@ async def get_deployment_logs(app_uuid: str) -> str:
     return "\n".join(results) if results else "No logs available from any source"
 
 async def deploy_app(uuid: str, force: bool = True) -> str:
+    if DRY_RUN or not ALLOW_LIVE_ACTIONS:
+        raise RuntimeError("Deployment blocked: DRY_RUN is enabled or AUTOHEAL_ALLOW_LIVE_ACTIONS is not true")
     async with httpx.AsyncClient(timeout=30) as c:
         r = await c.get(
             f"{COOLIFY_URL}/api/v1/deploy?uuid={uuid}" + ("&force=true" if force else ""),
