@@ -29,7 +29,7 @@ GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
 ANTHROPIC_KEY  = os.environ.get("ANTHROPIC_API_KEY", "")
 CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "300"))
 GITHUB_USER    = os.environ.get("GITHUB_USER", "szachmacik")
-DRY_RUN        = os.environ.get("DRY_RUN", "false").lower() == "true"
+DRY_RUN        = os.environ.get("DRY_RUN", "true").lower() != "false"
 
 logging.basicConfig(
     level=logging.INFO,
