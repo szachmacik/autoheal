@@ -2,34 +2,26 @@ name: 🚀 Master Deploy - Clone Engine + Genspark + OnePass
 
 on:
   workflow_dispatch:
-    inputs:
-      supabase_service_key:
-        description: 'Supabase Service Key (z Vault)'
-        required: true
-        type: string
-      anthropic_key:
-        description: 'Anthropic API Key'
-        required: false
-        type: string
-      together_key:
-        description: 'Together.ai API Key (FLUX images)'
-        required: false
-        type: string
-      tavily_key:
-        description: 'Tavily API Key (search)'
-        required: false
-        type: string
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY }}
+      TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+      BROWSERLESS_TOKEN: ${{ secrets.BROWSERLESS_TOKEN }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     steps:
       - name: 🗄️ SQL - Clone Engine Schema
         run: |
           curl -sf -X POST \
             "https://blgdhfcosqjzrutncbbr.supabase.co/rest/v1/rpc/execute_sql_with_result" \
-            -H "apikey: ${{ github.event.inputs.supabase_service_key }}" \
-            -H "Authorization: Bearer ${{ github.event.inputs.supabase_service_key }}" \
+            -H "apikey: $SUPABASE_SERVICE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" \
             -H "Content-Type: application/json" \
             -d '{"query": "SELECT 1"}' \
             && echo "✅ Supabase połączony" || echo "⚠️ Sprawdź service key"
@@ -53,7 +45,7 @@ jobs:
               "environment_variables": [
                 {"key": "BRAIN_ROUTER_URL", "value": "https://brain-router.ofshore.dev"},
                 {"key": "SUPABASE_URL", "value": "https://blgdhfcosqjzrutncbbr.supabase.co"},
-                {"key": "SUPABASE_SERVICE_KEY", "value": "${{ github.event.inputs.supabase_service_key }}"},
+                {"key": "SUPABASE_SERVICE_KEY", "value": "$SUPABASE_SERVICE_KEY"},
                 {"key": "BROWSERLESS_URL", "value": "http://178.62.246.169:3000"}
               ]
             }' 2>&1)
@@ -76,9 +68,9 @@ jobs:
               "domains": "https://genspark.ofshore.dev",
               "ports_exposes": "8000",
               "environment_variables": [
-                {"key": "ANTHROPIC_API_KEY", "value": "${{ github.event.inputs.anthropic_key }}"},
-                {"key": "TOGETHER_API_KEY", "value": "${{ github.event.inputs.together_key }}"},
-                {"key": "TAVILY_API_KEY", "value": "${{ github.event.inputs.tavily_key }}"},
+                {"key": "ANTHROPIC_API_KEY", "value": "$ANTHROPIC_API_KEY"},
+                {"key": "TOGETHER_API_KEY", "value": "$TOGETHER_API_KEY"},
+                {"key": "TAVILY_API_KEY", "value": "$TAVILY_API_KEY"},
                 {"key": "BROWSERLESS_URL", "value": "http://178.62.246.169:3000"}
               ]
             }' | head -c 200
@@ -101,7 +93,7 @@ jobs:
               "ports_exposes": "7000",
               "environment_variables": [
                 {"key": "SUPABASE_URL", "value": "https://blgdhfcosqjzrutncbbr.supabase.co"},
-                {"key": "SUPABASE_SERVICE_KEY", "value": "${{ github.event.inputs.supabase_service_key }}"},
+                {"key": "SUPABASE_SERVICE_KEY", "value": "$SUPABASE_SERVICE_KEY"},
                 {"key": "OWNER_EMAIL", "value": "maciej@ofshore.dev"}
               ]
             }' | head -c 200
@@ -110,12 +102,12 @@ jobs:
         run: |
           echo "Browserless deploy via Coolify or SSH not available in GH Actions"
           echo "Wykonaj ręcznie na serwerze:"
-          echo "docker run -d --name browserless --restart unless-stopped -p 3000:3000 -e TOKEN=sandbox_token_ofshore browserless/chrome:latest"
+          echo "docker run -d --name browserless --restart unless-stopped -p 3000:3000 -e TOKEN=$BROWSERLESS_TOKEN browserless/chrome:latest"
 
       - name: 📣 Telegram - Deploy complete
         run: |
-          curl -s "https://api.telegram.org/bot8394457153:AAFZQ4eMHaiAnmwejmTfWZHI_5KSqhXgCXg/sendMessage" \
-            -d "chat_id=8149345223" \
+          curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${TELEGRAM_CHAT_ID}" \
             -d "parse_mode=Markdown" \
             --data-urlencode "text=🚀 *GitHub Actions: Deploy triggered!*
 
