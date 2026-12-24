@@ -12,108 +12,130 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY }}
       TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
-      BROWSERLESS_TOKEN: ${{ secrets.BROWSERLESS_TOKEN }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     steps:
-      - name: 🗄️ SQL - Clone Engine Schema
+      - name: Validate required secrets
+        shell: bash
         run: |
-          curl -sf -X POST \
+          set -euo pipefail
+          test -n "$COOLIFY_TOKEN" || { echo "Missing COOLIFY_TOKEN secret"; exit 1; }
+          test -n "$SUPABASE_SERVICE_KEY" || { echo "Missing SUPABASE_SERVICE_KEY secret"; exit 1; }
+
+      - name: Check Supabase connectivity
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail \
             "https://blgdhfcosqjzrutncbbr.supabase.co/rest/v1/rpc/execute_sql_with_result" \
             -H "apikey: $SUPABASE_SERVICE_KEY" \
             -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" \
             -H "Content-Type: application/json" \
-            -d '{"query": "SELECT 1"}' \
-            && echo "✅ Supabase połączony" || echo "⚠️ Sprawdź service key"
+            --data '{"query":"SELECT 1"}' \
+            -o /dev/null
+          echo "Supabase connectivity check passed"
 
-      - name: 🏗️ Coolify - Clone Engine App
+      - name: Create Clone Engine application in Coolify
+        shell: bash
         run: |
-          RESULT=$(curl -sf -X POST \
+          set -euo pipefail
+          payload=$(jq -n --arg supabase "$SUPABASE_SERVICE_KEY" '{
+            project_uuid: "default",
+            server_uuid: "default",
+            type: "public",
+            git_repository: "https://github.com/szachmacik/clone-engine",
+            git_branch: "main",
+            build_pack: "dockerfile",
+            name: "clone-engine",
+            domains: "https://clone.ofshore.dev",
+            ports_exposes: "9000",
+            environment_variables: [
+              {key: "BRAIN_ROUTER_URL", value: "https://brain-router.ofshore.dev"},
+              {key: "SUPABASE_URL", value: "https://blgdhfcosqjzrutncbbr.supabase.co"},
+              {key: "SUPABASE_SERVICE_KEY", value: $supabase},
+              {key: "BROWSERLESS_URL", value: "http://178.62.246.169:3000"}
+            ]
+          }')
+          curl --silent --show-error --fail -X POST \
             "https://coolify.ofshore.dev/api/v1/applications" \
-            -H "Authorization: Bearer ${{ secrets.COOLIFY_TOKEN }}" \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" \
             -H "Content-Type: application/json" \
-            -d '{
-              "project_uuid": "default",
-              "server_uuid": "default",
-              "type": "public",
-              "git_repository": "https://github.com/szachmacik/clone-engine",
-              "git_branch": "main",
-              "build_pack": "dockerfile",
-              "name": "clone-engine",
-              "domains": "https://clone.ofshore.dev",
-              "ports_exposes": "9000",
-              "environment_variables": [
-                {"key": "BRAIN_ROUTER_URL", "value": "https://brain-router.ofshore.dev"},
-                {"key": "SUPABASE_URL", "value": "https://blgdhfcosqjzrutncbbr.supabase.co"},
-                {"key": "SUPABASE_SERVICE_KEY", "value": "$SUPABASE_SERVICE_KEY"},
-                {"key": "BROWSERLESS_URL", "value": "http://178.62.246.169:3000"}
-              ]
-            }' 2>&1)
-          echo "Clone Engine: $RESULT" | head -3
+            --data "$payload" -o /dev/null
+          echo "Clone Engine application request accepted"
 
-      - name: 🤖 Coolify - Genspark Clone App
+      - name: Create Genspark Clone application in Coolify
+        shell: bash
         run: |
-          curl -sf -X POST \
+          set -euo pipefail
+          payload=$(jq -n \
+            --arg anthropic "${ANTHROPIC_API_KEY:-}" \
+            --arg together "${TOGETHER_API_KEY:-}" \
+            --arg tavily "${TAVILY_API_KEY:-}" '{
+              project_uuid: "default",
+              server_uuid: "default",
+              type: "public",
+              git_repository: "https://github.com/szachmacik/genspark-clone",
+              git_branch: "main",
+              build_pack: "dockerfile",
+              name: "genspark-clone",
+              domains: "https://genspark.ofshore.dev",
+              ports_exposes: "8000",
+              environment_variables: [
+                {key: "ANTHROPIC_API_KEY", value: $anthropic},
+                {key: "TOGETHER_API_KEY", value: $together},
+                {key: "TAVILY_API_KEY", value: $tavily},
+                {key: "BROWSERLESS_URL", value: "http://178.62.246.169:3000"}
+              ]
+            }')
+          curl --silent --show-error --fail -X POST \
             "https://coolify.ofshore.dev/api/v1/applications" \
-            -H "Authorization: Bearer ${{ secrets.COOLIFY_TOKEN }}" \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" \
             -H "Content-Type: application/json" \
-            -d '{
-              "project_uuid": "default",
-              "server_uuid": "default",
-              "type": "public",
-              "git_repository": "https://github.com/szachmacik/genspark-clone",
-              "git_branch": "main",
-              "build_pack": "dockerfile",
-              "name": "genspark-clone",
-              "domains": "https://genspark.ofshore.dev",
-              "ports_exposes": "8000",
-              "environment_variables": [
-                {"key": "ANTHROPIC_API_KEY", "value": "$ANTHROPIC_API_KEY"},
-                {"key": "TOGETHER_API_KEY", "value": "$TOGETHER_API_KEY"},
-                {"key": "TAVILY_API_KEY", "value": "$TAVILY_API_KEY"},
-                {"key": "BROWSERLESS_URL", "value": "http://178.62.246.169:3000"}
-              ]
-            }' | head -c 200
+            --data "$payload" -o /dev/null
+          echo "Genspark Clone application request accepted"
 
-      - name: 🔑 Coolify - OnePass App
+      - name: Create OnePass application in Coolify
+        shell: bash
         run: |
-          curl -sf -X POST \
+          set -euo pipefail
+          payload=$(jq -n --arg supabase "$SUPABASE_SERVICE_KEY" '{
+            project_uuid: "default",
+            server_uuid: "default",
+            type: "public",
+            git_repository: "https://github.com/szachmacik/onepass",
+            git_branch: "main",
+            build_pack: "dockerfile",
+            name: "onepass",
+            domains: "https://onepass.ofshore.dev",
+            ports_exposes: "7000",
+            environment_variables: [
+              {key: "SUPABASE_URL", value: "https://blgdhfcosqjzrutncbbr.supabase.co"},
+              {key: "SUPABASE_SERVICE_KEY", value: $supabase},
+              {key: "OWNER_EMAIL", value: "maciej@ofshore.dev"}
+            ]
+          }')
+          curl --silent --show-error --fail -X POST \
             "https://coolify.ofshore.dev/api/v1/applications" \
-            -H "Authorization: Bearer ${{ secrets.COOLIFY_TOKEN }}" \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" \
             -H "Content-Type: application/json" \
-            -d '{
-              "project_uuid": "default",
-              "server_uuid": "default",
-              "type": "public",
-              "git_repository": "https://github.com/szachmacik/onepass",
-              "git_branch": "main",
-              "build_pack": "dockerfile",
-              "name": "onepass",
-              "domains": "https://onepass.ofshore.dev",
-              "ports_exposes": "7000",
-              "environment_variables": [
-                {"key": "SUPABASE_URL", "value": "https://blgdhfcosqjzrutncbbr.supabase.co"},
-                {"key": "SUPABASE_SERVICE_KEY", "value": "$SUPABASE_SERVICE_KEY"},
-                {"key": "OWNER_EMAIL", "value": "maciej@ofshore.dev"}
-              ]
-            }' | head -c 200
+            --data "$payload" -o /dev/null
+          echo "OnePass application request accepted"
 
-      - name: 🐳 Docker - Browserless on server
+      - name: Browserless setup reminder
+        shell: bash
         run: |
-          echo "Browserless deploy via Coolify or SSH not available in GH Actions"
-          echo "Wykonaj ręcznie na serwerze:"
-          echo "docker run -d --name browserless --restart unless-stopped -p 3000:3000 -e TOKEN=$BROWSERLESS_TOKEN browserless/chrome:latest"
+          echo "Browserless setup is a separate manual operation."
+          echo "Use a fresh BROWSERLESS_TOKEN stored in the server secret manager; do not print it in logs."
 
-      - name: 📣 Telegram - Deploy complete
+      - name: Telegram notification
+        if: ${{ env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != '' }}
+        shell: bash
         run: |
-          curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            -d "chat_id=${TELEGRAM_CHAT_ID}" \
-            -d "parse_mode=Markdown" \
-            --data-urlencode "text=🚀 *GitHub Actions: Deploy triggered!*
-
-✅ Clone Engine → clone.ofshore.dev
-✅ Genspark Clone → genspark.ofshore.dev  
-✅ OnePass → onepass.ofshore.dev
-
-Aplikacje tworzone w Coolify.
-Sprawdź za 3-5 minut czy są up."
+          set -euo pipefail
+          curl --silent --show-error --fail \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "parse_mode=Markdown" \
+            --data-urlencode "text=GitHub Actions: Coolify application requests completed." \
+            -o /dev/null
+          echo "Telegram notification sent"
