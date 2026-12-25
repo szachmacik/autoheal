@@ -1,12 +1,17 @@
 name: Deploy to Coolify
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      confirm_deploy:
+        description: "Set true only when an intentional production deployment is approved"
+        required: true
+        type: boolean
+        default: false
 
 jobs:
   deploy:
+    if: ${{ inputs.confirm_deploy == true }}
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Coolify Deploy
