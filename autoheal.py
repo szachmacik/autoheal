@@ -29,7 +29,10 @@ GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
 ANTHROPIC_KEY  = os.environ.get("ANTHROPIC_API_KEY", "")
 CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "300"))
 GITHUB_USER    = os.environ.get("GITHUB_USER", "szachmacik")
-DRY_RUN        = os.environ.get("DRY_RUN", "false").lower() == "true"
+# Safe by default: diagnosis is allowed, but infrastructure/code mutations require
+# both an explicit opt-out from dry-run and a separate opt-in.
+DRY_RUN        = os.environ.get("DRY_RUN", "true").lower() == "true"
+ALLOW_AUTOMATED_REPAIRS = os.environ.get("ALLOW_AUTOMATED_REPAIRS", "false").lower() == "true"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -359,7 +362,7 @@ async def heal_app(app: dict):
         dockerfile, df_sha = await gh_get_file(repo, "Dockerfile")
     except Exception as ex:
         log.error(f"[{name}] Cannot fetch Dockerfile ({ex}), blind restart")
-        if not DRY_RUN:
+        if not DRY_RUN and ALLOW_AUTOMATED_REPAIRS:
             await deploy_app(uuid, force=True)
         return
 
@@ -369,7 +372,7 @@ async def heal_app(app: dict):
     # 4. If no Claude key → blind restart only
     if not ANTHROPIC_KEY:
         log.info(f"[{name}] No ANTHROPIC_API_KEY → blind restart")
-        if not DRY_RUN:
+        if not DRY_RUN and ALLOW_AUTOMATED_REPAIRS:
             await deploy_app(uuid, force=True)
         return
 
@@ -395,7 +398,7 @@ async def heal_app(app: dict):
             return
         log.info(f"[{name}] ✅ Dockerfile validation passed")
 
-        if DRY_RUN:
+        if DRY_RUN or not ALLOW_AUTOMATED_REPAIRS:
             log.info(f"[{name}] DRY_RUN – would patch Dockerfile and deploy")
             return
 
@@ -416,7 +419,7 @@ async def heal_app(app: dict):
             return
         log.info(f"[{name}] ✅ Env var validation passed: {list(env_vars.keys())}")
 
-        if DRY_RUN:
+        if DRY_RUN or not ALLOW_AUTOMATED_REPAIRS:
             log.info(f"[{name}] DRY_RUN – would set {list(env_vars.keys())} and deploy")
             return
 
@@ -430,7 +433,7 @@ async def heal_app(app: dict):
 
     elif fix_type == "restart":
         log.info(f"[{name}] Restarting (no code change needed)")
-        if not DRY_RUN:
+        if not DRY_RUN and ALLOW_AUTOMATED_REPAIRS:
             await deploy_app(uuid, force=False)
 
     else:
@@ -513,6 +516,7 @@ async def main():
     log.info(f"   Claude:   {'✅ enabled (haiku)' if ANTHROPIC_KEY else '⚠️  disabled (blind restart mode)'}")
     log.info(f"   GitHub:   {'✅ enabled' if GITHUB_TOKEN else '❌ disabled'}")
     log.info(f"   DRY_RUN:  {DRY_RUN}")
+    log.info(f"   Automated repairs: {'ENABLED' if (not DRY_RUN and ALLOW_AUTOMATED_REPAIRS) else 'DISABLED'}")
     log.info(f"   Validation: always ON before any fix")
 
     while True:
